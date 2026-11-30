@@ -1,4 +1,17 @@
-on: [push]
+on:
+  push:
+    paths:
+      - "src/**"
+      - "static/**"
+      - "src-proto/**" # compiled to wasm for the frontend
+      - "package.json"
+      - "bun.lock"
+      - "vite.config.ts"
+      - "tsconfig.json"
+      - "wrangler.jsonc"
+      - "Makefile" # `bun install` runs `make wasm`
+      - "rust-toolchain.toml"
+      - ".forgejo/workflows/web.yml"
 
 jobs:
   deploy:

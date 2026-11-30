@@ -3,7 +3,16 @@ name: images
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    tags: ["v*"] # path filters are ignored for tag pushes, so tags always build
+    paths:
+      - "src-idp/**"
+      - "src-proto/**"
+      - "src-ldap/**"
+      - "thirdparty/**"
+      - "Dockerfile.api"
+      - "Dockerfile.ldap"
+      - ".dockerignore"
+      - ".forgejo/workflows/publish.yml"
   workflow_dispatch:
 
 jobs:
@@ -16,18 +25,47 @@ jobs:
           - name: server
             context: .
             file: Dockerfile.api
+            paths: src-idp/ src-proto/ thirdparty/ Dockerfile.api .dockerignore .forgejo/workflows/publish.yml
           - name: ldap
             context: .
             file: Dockerfile.ldap
+            paths: src-ldap/ src-proto/ Dockerfile.ldap .dockerignore .forgejo/workflows/publish.yml
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check for changes
+        id: changes
+        env:
+          EVENT: ${{ forgejo.event_name }}
+          REF: ${{ forgejo.ref }}
+          BEFORE: ${{ forgejo.event.before }}
+          SHA: ${{ forgejo.sha }}
+          PATHS: ${{ matrix.paths }}
+        run: |
+          build=true
+          if [ "$EVENT" = push ] && [[ "$REF" != refs/tags/* ]] \
+            && [[ -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]] \
+            && changed=$(git diff --name-only "$BEFORE" "$SHA" 2>/dev/null); then
+            build=false
+            while IFS= read -r f; do
+              for p in $PATHS; do
+                if [[ "$f" == "$p"* ]]; then build=true; break 2; fi
+              done
+            done <<< "$changed"
+          fi
+          echo "build=$build"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
 
       - name: Log in to Codeberg registry
+        if: steps.changes.outputs.build == 'true'
         run: |
           echo "${{ secrets.REGISTRY_TOKEN }}" |
             docker login codeberg.org -u "${{ vars.REGISTRY_USER }}" --password-stdin
 
       - name: Build and push
+        if: steps.changes.outputs.build == 'true'
         env:
           NAME: ${{ matrix.name }}
           FILE: ${{ matrix.file }}

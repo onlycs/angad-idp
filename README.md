@@ -17,6 +17,16 @@ The backend, the LDAP bridge and the web UI share one Rust protocol crate and ta
 
 On first start the server creates the internal `idp` application and emails an admin invite to `INITIAL_ADMIN_EMAIL`.
 
+## Screenshots
+
+| Applications | Users & invites |
+| :-: | :-: |
+| ![Applications](docs/screenshots/applications.jpg) | ![Users and invites](docs/screenshots/users.jpg) |
+| **Integrations** | **Account settings** |
+| ![Integrations](docs/screenshots/integrations.jpg) | ![Account settings](docs/screenshots/account.jpg) |
+| **Forgot password** | |
+| ![Forgot password](docs/screenshots/forgot-password.jpg) | |
+
 ## Layout
 
 | Path          | What                                                                               |
