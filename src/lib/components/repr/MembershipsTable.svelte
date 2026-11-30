@@ -84,7 +84,7 @@
                                         text: app.name,
                                         disabled: app.slug == domain_slug(),
                                     })),
-                                ]}
+                                ].sort((a, b) => a.text.localeCompare(b.text))}
                                 placeholder="Add or remove applications..."
                                 bind:selectedIds={
                                     () => ship_slugs,

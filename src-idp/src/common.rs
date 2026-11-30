@@ -181,7 +181,7 @@ static_env!(
     TRANSIT_PORT as u16 via env_parse_u16 or 23849;
 
     WS_PORT as u16 via env_parse_u16 or 80;
-    WS_PATH or String::from("api");
+    WS_PATH or String::new();
 
     SMTP_USERNAME;
     SMTP_PASSWORD;

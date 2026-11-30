@@ -9,13 +9,15 @@
     const { memberships, apps }: Props = $props();
 
     const by_slug = $derived(mkmap(apps.response, (it) => it.slug));
+    const name = ({ slug }: { slug: string }) => by_slug.get(slug)?.name ?? slug;
+    const sorted = $derived([...memberships].sort((a, b) => name(a).localeCompare(name(b))));
 </script>
 
 <div>
     <TagSet overflowMode="popover" size="md">
-        {#each memberships as ship}
+        {#each sorted as ship}
             <Tag type={ship.admin ? "red" : "blue"}>
-                {by_slug?.get(ship.slug)?.name ?? ship.slug}
+                {name(ship)}
             </Tag>
         {/each}
     </TagSet>
