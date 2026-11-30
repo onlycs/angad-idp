@@ -1,6 +1,6 @@
 [package]
 name = "idp-server"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 
 [dependencies]
@@ -18,7 +18,7 @@ ed25519-dalek = { version = "3.0.0", features = ["rand_core", "pkcs8", "pem"] }
 futures-util = "0.3.34"
 getrandom = { version = "0.4.3", features = ["sys_rng"] }
 hex = "0.4.3"
-idp-proto = { version = "0.1.0", path = "../src-proto" }
+idp-proto = { version = "0.1.1", path = "../src-proto" }
 itertools = "0.15.0"
 jsonwebtoken = { version = "11.1.0", features = ["aws_lc_rs"] }
 k8s-openapi = { version = "0.28.0", optional = true, features = ["earliest"] }
