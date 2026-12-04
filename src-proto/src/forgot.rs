@@ -1,9 +1,6 @@
 use transit_core::{InternalError, error, record, route};
 
-use crate::{
-    invite::{EmailSend, InsecurePassword},
-    user::InvalidEmail,
-};
+use crate::{invite::InsecurePassword, user::InvalidEmail};
 
 #[record]
 pub struct ForgotCaptchaResponse {
@@ -27,7 +24,7 @@ error! {
     VerifyFail("Failed to verify captcha with cloudflare");
     InvalidReset("Invalid or expired reset token");
 
-    SendEmailError = InvalidEmail | InvalidCaptcha | VerifyFail | EmailSend;
+    SendEmailError = InvalidEmail | InvalidCaptcha | VerifyFail;
     ResetError = InvalidReset | InsecurePassword;
 }
 

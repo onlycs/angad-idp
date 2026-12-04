@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE users\n        SET\n            password_hash = $1,\n            updated_at = NOW()\n        WHERE\n            id = $2 AND\n            updated_at < $3 AND\n            lower(email) = lower($4)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c07ef17900cc594e11e152ef87742bb6353b9f31dedc9713990d947c30de2cee"
+}

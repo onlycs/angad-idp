@@ -1,15 +1,11 @@
 use std::sync::{Arc, LazyLock};
 
-use ed25519_dalek::{
-    Signature,
-    ed25519::signature::{AsyncSigner, AsyncVerifier},
-};
+use hmac::{Hmac, KeyInit, Mac};
 use idp_proto::{
     forgot::{
         ForgotCaptchaResponse, InvalidCaptcha, InvalidReset, ResetError, ResetRequest,
         SendEmailError, SendEmailRequest, VerifyFail,
     },
-    invite::EmailSend,
     user::InvalidEmail,
 };
 use lettre::{
@@ -17,6 +13,7 @@ use lettre::{
     message::{Mailbox, header::ContentType},
 };
 use serde::Deserialize;
+use sha2::{Digest, Sha256, Sha512};
 use snafu::prelude::*;
 use sqlx::PgPool;
 use transit_core::{InternalError, InternalErrorContext, TransitErrorContext};
@@ -29,6 +26,19 @@ struct EmailPayload {
     email: String,
     exp: i64,
     iat: i64,
+}
+
+async fn hmac() -> Result<Hmac<Sha256>, InternalError> {
+    let sk = authelia::sign_key()
+        .await
+        .context(InternalErrorContext!(common::ERROR_GENERIC))?;
+
+    let secret = Sha512::new()
+        .chain_update(b"angad-idp::password-reset::v1$")
+        .chain_update(sk.as_seed())
+        .finalize();
+
+    Ok(Hmac::<Sha256>::new(&secret))
 }
 
 #[tracing::instrument(ret, err)]
@@ -68,6 +78,7 @@ pub(crate) async fn send_email(
     snafu::ensure!(result.success, InvalidCaptcha);
 
     let email_parsed = common::parse_email(&email).context(TransitErrorContext!(InvalidEmail))?;
+
     let Some(uid) =
         sqlx::query_scalar!("SELECT id FROM users WHERE lower(email) = lower($1)", email)
             .fetch_optional(&*pg)
@@ -77,43 +88,38 @@ pub(crate) async fn send_email(
         return Ok(());
     };
 
-    let now = chrono::Utc::now().timestamp_millis();
-    let payload = bitcode::encode(&EmailPayload {
-        uid,
-        email,
-        exp: now + (1000 * 60 * 15), // 15m
-        iat: now,
+    tokio::spawn(async move {
+        let now = chrono::Utc::now().timestamp_millis();
+        let payload = bitcode::encode(&EmailPayload {
+            uid,
+            email,
+            exp: now + (1000 * 60 * 15), // 15m
+            iat: now,
+        });
+
+        let tag = hmac().await?.chain_update(&payload).finalize().into_bytes();
+        let key = hex::encode(tag) + hex::encode(&payload).as_str();
+
+        let message = Message::builder()
+            .from(Mailbox::new(None, common::SMTP_FROM.clone()))
+            .to(Mailbox::new(None, email_parsed))
+            .subject("Angad Account Password Reset")
+            .header(ContentType::TEXT_HTML)
+            .body(
+                include_str!("../templates/reset-email-template.html").replace(
+                    "{{reset_url}}",
+                    format!("{}forgot?key={key}", *common::FRONTEND_URL).as_str(),
+                ),
+            )
+            .context(TransitErrorContext!(InvalidEmail))?;
+
+        common::SMTP_TRANSPORT
+            .send(message)
+            .await
+            .context(TransitErrorContext!(InvalidEmail))?;
+
+        Ok::<_, SendEmailError>(())
     });
-
-    let sk = authelia::sign_key()
-        .await
-        .context(InternalErrorContext!(common::ERROR_GENERIC))?;
-
-    let sig = sk
-        .sign_async(&payload)
-        .await
-        .context(InternalErrorContext!(common::ERROR_GENERIC))?;
-
-    let sig = sig.to_bytes();
-    let key = hex::encode(sig) + hex::encode(&payload).as_str();
-
-    let message = Message::builder()
-        .from(Mailbox::new(None, common::SMTP_FROM.clone()))
-        .to(Mailbox::new(None, email_parsed))
-        .subject("Angad Account Password Reset")
-        .header(ContentType::TEXT_HTML)
-        .body(
-            include_str!("../templates/reset-email-template.html").replace(
-                "{{reset_url}}",
-                format!("{}forgot?key={key}", *common::FRONTEND_URL).as_str(),
-            ),
-        )
-        .context(TransitErrorContext!(EmailSend))?;
-
-    common::SMTP_TRANSPORT
-        .send(message)
-        .await
-        .context(TransitErrorContext!(EmailSend))?;
 
     Ok(())
 }
@@ -123,19 +129,18 @@ pub(crate) async fn reset(
     ResetRequest { key, password }: ResetRequest,
     pg: Arc<PgPool>,
 ) -> Result<(), ResetError> {
+    const SIZEOF_SIG_HMAC256: usize = 32;
+
     let bytes = hex::decode(&key).context(TransitErrorContext!(InvalidReset))?;
-    snafu::ensure!(bytes.len() >= 64, InvalidReset);
+    snafu::ensure!(bytes.len() >= SIZEOF_SIG_HMAC256, InvalidReset);
 
-    let sig = <&[u8; 64]>::try_from(&bytes[..64]).expect("unreachable");
-    let pl = &bytes[64..];
+    let tag = &bytes[..SIZEOF_SIG_HMAC256];
+    let pl = &bytes[SIZEOF_SIG_HMAC256..];
 
-    let pk = authelia::sign_key()
-        .await
-        .context(InternalErrorContext!(common::ERROR_GENERIC))?
-        .verifying_key();
-
-    pk.verify_async(pl, &Signature::from_bytes(sig))
-        .await
+    hmac()
+        .await?
+        .chain_update(pl)
+        .verify_slice(tag)
         .context(TransitErrorContext!(InvalidReset))?;
 
     let pl = bitcode::decode::<EmailPayload>(pl).context(TransitErrorContext!(InvalidReset))?;
@@ -156,11 +161,13 @@ pub(crate) async fn reset(
             updated_at = NOW()
         WHERE
             id = $2 AND
-            updated_at < $3
+            updated_at < $3 AND
+            lower(email) = lower($4)
         "#,
         hash,
         pl.uid,
-        chrono::DateTime::from_timestamp_millis(pl.iat).context(InvalidReset)?
+        chrono::DateTime::from_timestamp_millis(pl.iat).context(InvalidReset)?,
+        pl.email
     )
     .execute(&*pg)
     .await

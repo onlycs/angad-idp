@@ -44,6 +44,7 @@
           pkg-config
           gcc
           postgresql
+          cmake
         ];
       in
       {

@@ -72,12 +72,12 @@ telemetry:
 identity_providers:
   oidc:
     jwks:
-      - algorithm: Ed25519
+      - algorithm: ML-DSA-65
         key: |
-          {{ ed25519_private | multilined(5) }}
+          {{ mldsa_private | multilined(5) }}
       - algorithm: RS256
         key: |
-          {{ rsa2048_private | multilined(5) }}
+          {{ rsa_private | multilined(5) }}
     cors:
       endpoints: ["token", "userinfo", "revocation"]
       allowed_origins_from_client_redirect_uris: true
@@ -109,7 +109,7 @@ identity_providers:
         client_name: "{{ app.name }}"
         authorization_policy: "{{ app.slug }}"
         claims_policy: withuid
-        access_token_signed_response_alg: Ed25519
+        access_token_signed_response_alg: ML-DSA-65
         requested_audience_mode: implicit
         # {% if let Some(secret) = oidc.client_secret_hash.as_ref() %}
         client_secret: "{{ secret }}"

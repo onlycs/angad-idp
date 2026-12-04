@@ -1,19 +1,17 @@
 use std::{io, path::PathBuf, str::FromStr};
 
 use askama::Template;
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{TimeZone, Utc};
-use ed25519_dalek::{
-    SigningKey,
-    pkcs8::{DecodePrivateKey, EncodePrivateKey as EdEncode},
-};
-use getrandom::{SysRng, rand_core::UnwrapErr};
 use idp_proto::{
     app::{GROUP_SUFFIX_ADMIN, GROUP_SUFFIX_USER, Membership},
     auth::{AccessLevel, Denied, DeniedReason},
     integration::{INTERNAL_INTEGRATION_ID, INTERNAL_INTEGRATION_NAME},
 };
-use jsonwebtoken::{Algorithm, DecodingKey, Validation, crypto};
+use jwt_simple::prelude::*;
+use ml_dsa::{
+    Generate, Keypair, MlDsa65, SigningKey, VerifyingKey,
+    pkcs8::{DecodePrivateKey, EncodePrivateKey},
+};
 use rsa::{
     RsaPrivateKey,
     pkcs8::{EncodePrivateKey as RsaEncode, LineEnding},
@@ -138,49 +136,16 @@ pub(crate) enum AutheliaError {
         location: Location,
     },
 
-    #[snafu(display("At {location}: Failed Ed25519 to PEM export\n{source}"))]
-    EdExport {
-        source: ed25519_dalek::pkcs8::Error,
+    #[snafu(display("At {location}: Failed ML-DSA to PEM export/import\n{source}"))]
+    MlPkcs8 {
+        source: ml_dsa::pkcs8::Error,
         #[snafu(implicit)]
         location: Location,
     },
 
-    #[snafu(display("At {location}: Failed PEM to Ed25519 import\n{source}"))]
-    EdImport {
-        source: ed25519_dalek::pkcs8::Error,
-        #[snafu(implicit)]
-        location: Location,
-    },
-
-    #[snafu(display("At {location}: Malformed or invalid JWT"))]
-    JwtMalformed {
-        #[snafu(implicit)]
-        location: Location,
-    },
-
-    #[snafu(display("At {location}: JWT signature or algorithm mismatch"))]
-    JwtInvalid {
-        #[snafu(implicit)]
-        location: Location,
-    },
-
-    #[snafu(display("At {location}: Failed to verify JWT\n{source}"))]
-    JwtVerify {
-        source: jsonwebtoken::errors::Error,
-        #[snafu(implicit)]
-        location: Location,
-    },
-
-    #[snafu(display("At {location}: Base64 decode error\n{source}"))]
-    Base64Decode {
-        source: base64::DecodeError,
-        #[snafu(implicit)]
-        location: Location,
-    },
-
-    #[snafu(display("At {location}: JSON decode error\n{source}"))]
-    JsonDecode {
-        source: serde_json::Error,
+    #[snafu(display("At {location}: JWT error\n{source}"))]
+    Jwt {
+        source: jwt_simple::Error,
         #[snafu(implicit)]
         location: Location,
     },
@@ -192,9 +157,9 @@ pub(crate) enum AutheliaError {
         location: Location,
     },
 
-    #[snafu(display("At {location}: Invalid iat `{found}` in JWT"))]
+    #[snafu(display("At {location}: Invalid iat `{found:?}` in JWT"))]
     InvalidIat {
-        found: i64,
+        found: Option<Duration>,
         #[snafu(implicit)]
         location: Location,
     },
@@ -214,7 +179,7 @@ impl snafu::IntoError<AuthError> for AutheliaSnafu {
 
     fn into_error(self, source: Self::Source) -> AuthError {
         match source {
-            AutheliaError::JwtMalformed { .. }
+            AutheliaError::Jwt { .. }
             | AutheliaError::InvalidClientId { .. }
             | AutheliaError::InvalidIat { .. } => Denied {
                 reason: DeniedReason::Invalid,
@@ -245,8 +210,8 @@ struct Application {
 struct AutheliaConfigTemplate<'a> {
     applications: Vec<Application>,
     integration_key: String,
-    rsa2048_private: &'a str,
-    ed25519_private: &'a str,
+    rsa_private: &'a str,
+    mldsa_private: &'a str,
 }
 
 async fn pem(
@@ -270,7 +235,7 @@ async fn pem(
 
 fn make_rsa() -> Result<String, AutheliaError> {
     let mut rng = OsRng;
-    let private = RsaPrivateKey::new(&mut rng, 2048).context(RsaGenSnafu)?;
+    let private = RsaPrivateKey::new(&mut rng, 4096).context(RsaGenSnafu)?;
 
     private
         .to_pkcs8_pem(LineEnding::LF)
@@ -278,30 +243,24 @@ fn make_rsa() -> Result<String, AutheliaError> {
         .map(|it| it.to_string())
 }
 
-fn make_ed25519() -> Result<String, AutheliaError> {
-    let mut rng = UnwrapErr(SysRng);
-    let private = SigningKey::generate(&mut rng);
+fn make_mldsa() -> Result<String, AutheliaError> {
+    let private = SigningKey::<MlDsa65>::generate();
 
     private
         .to_pkcs8_pem(LineEnding::LF)
-        .context(EdExportSnafu)
+        .context(MlPkcs8Snafu)
         .map(|it| it.to_string())
 }
 
-pub(crate) async fn sign_key() -> Result<SigningKey, AutheliaError> {
+pub(crate) async fn sign_key() -> Result<SigningKey<MlDsa65>, AutheliaError> {
     let path = &*common::AUTHELIA_CONFIG_DIR;
-    let ed25519 = path.join("ed25519.pem");
-    let pem = pem(ed25519, make_ed25519).await?;
-    SigningKey::from_pkcs8_pem(&pem).context(EdImportSnafu)
+    let mldsa = path.join("mldsa.pem");
+    let pem = pem(mldsa, make_mldsa).await?;
+    SigningKey::<MlDsa65>::from_pkcs8_pem(&pem).context(MlPkcs8Snafu)
 }
 
-pub(crate) async fn verify_key() -> Result<DecodingKey, AutheliaError> {
-    let path = &*common::AUTHELIA_CONFIG_DIR;
-    let ed25519 = path.join("ed25519.pem");
-    let pem = pem(ed25519, make_ed25519).await?;
-    let sk = SigningKey::from_pkcs8_pem(&pem).context(EdImportSnafu)?;
-    let pk = sk.verifying_key();
-    Ok(DecodingKey::from_ed_der(pk.as_bytes()))
+pub(crate) async fn verify_key() -> Result<VerifyingKey<MlDsa65>, AutheliaError> {
+    Ok(sign_key().await?.verifying_key())
 }
 
 pub(crate) async fn regenerate(pg: impl PgRef) {
@@ -382,8 +341,8 @@ pub(crate) async fn regenerate(pg: impl PgRef) {
         let dir = &*common::AUTHELIA_CONFIG_DIR;
         let path = dir.join("configuration.yml");
 
-        let rsa = pem(dir.join("rsa2048.pem"), make_rsa).await?;
-        let ed25519: String = pem(dir.join("ed25519.pem"), make_ed25519).await?;
+        let rsa = pem(dir.join("rsa.pem"), make_rsa).await?;
+        let mldsa = pem(dir.join("mldsa.pem"), make_mldsa).await?;
 
         let integration_key = if path.exists() && path.is_file() {
             let contents = fs::read_to_string(&path).await.context(AutheliaReadSnafu)?;
@@ -417,8 +376,8 @@ pub(crate) async fn regenerate(pg: impl PgRef) {
         let render = AutheliaConfigTemplate {
             applications,
             integration_key,
-            rsa2048_private: rsa.as_str(),
-            ed25519_private: ed25519.as_str(),
+            rsa_private: rsa.as_str(),
+            mldsa_private: mldsa.as_str(),
         }
         .render()
         .context(AskamaSnafu)?;
@@ -458,72 +417,41 @@ impl AutheliaToken {
     pub(crate) async fn parse(token: impl AsRef<str>) -> Result<AutheliaToken, AuthError> {
         async fn _impl(token: impl AsRef<str>) -> Result<AutheliaToken, AutheliaError> {
             #[derive(Deserialize)]
-            struct RawHeader {
-                alg: String,
-            }
-
-            #[derive(Deserialize)]
             struct RawClaims {
                 uid: String,
                 #[serde(default)]
                 groups: Vec<String>,
-                iat: i64,
                 client_id: String,
             }
 
-            let mut v = Validation::new(Algorithm::EdDSA);
-            v.set_issuer(&[AUTHELIA_URL.as_str()]);
-            v.validate_aud = false;
-
-            let token = token.as_ref();
-
-            let (message, sig) = token.rsplit_once('.').context(JwtMalformedSnafu)?;
-            let (header_b64, payload_b64) = message.split_once('.').context(JwtMalformedSnafu)?;
-            snafu::ensure!(!payload_b64.contains('.'), JwtMalformedSnafu);
-
-            let header = serde_json::from_slice::<RawHeader>(
-                &URL_SAFE_NO_PAD
-                    .decode(header_b64)
-                    .context(Base64DecodeSnafu)?,
-            )
-            .context(JsonDecodeSnafu)?;
+            let pk = verify_key().await?;
+            let pk = MLDSA65PublicKey::from_bytes(pk.encode().as_ref()).context(JwtSnafu)?;
+            let claims = pk
+                .verify_token::<RawClaims>(token.as_ref(), None)
+                .context(JwtSnafu)?;
 
             snafu::ensure!(
-                matches!(header.alg.as_str(), "EdDSA" | "Ed25519"),
-                JwtInvalidSnafu
-            );
-
-            let key = verify_key().await?;
-            let valid = crypto::verify(sig, message.as_bytes(), &key, Algorithm::EdDSA)
-                .context(JwtVerifySnafu)?;
-
-            snafu::ensure!(valid, JwtInvalidSnafu);
-
-            let claims = serde_json::from_slice::<RawClaims>(
-                &URL_SAFE_NO_PAD
-                    .decode(payload_b64)
-                    .context(Base64DecodeSnafu)?,
-            )
-            .context(JsonDecodeSnafu)?;
-
-            snafu::ensure!(
-                claims.client_id == common::xxh64_hex(app::DOMAIN_SLUG),
+                claims.custom.client_id == common::xxh64_hex(app::DOMAIN_SLUG),
                 InvalidClientIdSnafu {
-                    found: claims.client_id
+                    found: claims.custom.client_id
                 }
             );
 
             Ok(AutheliaToken {
-                uid: claims.uid,
+                uid: claims.custom.uid,
                 memberships: claims
+                    .custom
                     .groups
                     .into_iter()
                     .filter_map(|g| Membership::from_str(g.as_str()).ok())
                     .collect(),
-                issued: Utc
-                    .timestamp_opt(claims.iat, 0)
-                    .single()
-                    .context(InvalidIatSnafu { found: claims.iat })?,
+                issued: claims
+                    .issued_at
+                    .map(|t| t.as_secs() as i64)
+                    .and_then(|t| Utc.timestamp_opt(t, 0).single())
+                    .context(InvalidIatSnafu {
+                        found: claims.issued_at,
+                    })?,
             })
         }
 

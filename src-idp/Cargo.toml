@@ -14,19 +14,21 @@ bollard = { version = "0.21.1", optional = true }
 chrono = "0.4.45"
 cuid2 = "0.1.6"
 dotenvy = "0.15.7"
-ed25519-dalek = { version = "3.0.0", features = ["rand_core", "pkcs8", "pem"] }
 futures-util = "0.3.34"
 getrandom = { version = "0.4.3", features = ["sys_rng"] }
 hex = "0.4.3"
+hmac = "0.13.0"
 idp-proto = { version = "0.1.1", path = "../src-proto" }
 itertools = "0.15.0"
-jsonwebtoken = { version = "11.1.0", features = ["aws_lc_rs"] }
+jwt-simple = { version = "0.15.1", default-features = false, features = ["pure-rust"] }
 k8s-openapi = { version = "0.28.0", optional = true, features = ["earliest"] }
 kube = { version = "4.2.0", optional = true, default-features = false, features = ["aws-lc-rs", "client", "rustls-tls"] }
 lettre = { version = "0.11.23", features = ["tokio1", "tokio1-native-tls"] }
 mail-auth = "0.16.0"
 mailparse = "0.19.0"
+ml-dsa = { version = "0.1.2" }
 native-tls = "0.2.18"
+pkcs8 = { version = "0.11.0", features = ["pem"] }
 regex = "1.13.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 rsa = { version = "0.9.10", features = ["pem"] }
