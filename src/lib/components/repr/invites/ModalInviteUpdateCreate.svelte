@@ -83,7 +83,7 @@
                 auth: token.into_api(),
                 email: out.email,
                 memberships: out.memberships,
-                exp: out.exp.epochMilliseconds,
+                exp: BigInt(out.exp.epochMilliseconds),
             };
 
             res = await api.route(route_invite_create, q);
@@ -92,7 +92,7 @@
                 id: rest.active.id,
                 auth: token.into_api(),
                 memberships: out.memberships,
-                exp: out.exp.epochMilliseconds,
+                exp: BigInt(out.exp.epochMilliseconds),
             };
 
             res = await api.route(route_invite_update, q);

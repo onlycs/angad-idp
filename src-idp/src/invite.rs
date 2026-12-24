@@ -14,6 +14,7 @@ use lettre::{
 use snafu::prelude::*;
 use sqlx::{PgConnection, PgPool};
 use transit_core::{InternalError, InternalErrorContext, TransitErrorContext};
+use transit_server::cx::TransitCx;
 
 use crate::{
     app::{self, VerifyErrorCast},
@@ -132,16 +133,18 @@ pub(crate) async fn create_impl(
     })
 }
 
-#[tracing::instrument(ret, err, skip(auth, pg))]
+#[tracing::instrument(ret, err, skip(auth, cx))]
 pub(crate) async fn create(
+    cx: TransitCx<PgPool>,
     InviteCreateRequest {
         auth,
         email,
         memberships,
         exp,
     }: InviteCreateRequest,
-    pg: Arc<PgPool>,
 ) -> Result<Invite, InviteCreateError> {
+    let pg = Arc::clone(cx.state());
+
     auth::authenticate(auth, AccessLevel::ReadWrite, &pg)
         .await
         .context(AuthErrorCast::<InviteCreateError>)?;
@@ -149,11 +152,13 @@ pub(crate) async fn create(
     create_impl(email, memberships, parse_expiry(exp)?, &pg).await
 }
 
-#[tracing::instrument(ret, err, skip(auth, pg))]
+#[tracing::instrument(ret, err, skip(auth, cx))]
 pub(crate) async fn list(
+    cx: TransitCx<PgPool>,
     auth: Authentication,
-    pg: Arc<PgPool>,
 ) -> Result<Vec<Invite>, InviteListError> {
+    let pg = Arc::clone(cx.state());
+
     auth::authenticate(auth, AccessLevel::Read, &pg)
         .await
         .context(AuthErrorCast::<InviteListError>)?;
@@ -193,16 +198,18 @@ pub(crate) async fn list(
     Ok(invites)
 }
 
-#[tracing::instrument(ret, err, skip(auth, pg))]
+#[tracing::instrument(ret, err, skip(auth, cx))]
 pub(crate) async fn update(
+    cx: TransitCx<PgPool>,
     InviteUpdateRequest {
         auth,
         id,
         mut memberships,
         exp,
     }: InviteUpdateRequest,
-    pg: Arc<PgPool>,
 ) -> Result<(), InviteUpdateError> {
+    let pg = Arc::clone(cx.state());
+
     auth::authenticate(auth, AccessLevel::ReadWrite, &pg)
         .await
         .context(AuthErrorCast::<InviteUpdateError>)?;
@@ -258,11 +265,13 @@ pub(crate) async fn update(
     Ok(())
 }
 
-#[tracing::instrument(ret, err, skip(auth, pg))]
+#[tracing::instrument(ret, err, skip(auth, cx))]
 pub(crate) async fn delete(
+    cx: TransitCx<PgPool>,
     InviteDeleteRequest { auth, id }: InviteDeleteRequest,
-    pg: Arc<PgPool>,
 ) -> Result<(), InviteDeleteError> {
+    let pg = Arc::clone(cx.state());
+
     auth::authenticate(auth, AccessLevel::ReadWrite, &pg)
         .await
         .context(AuthErrorCast::<InviteDeleteError>)?;
@@ -283,15 +292,17 @@ pub(crate) async fn delete(
     Ok(())
 }
 
-#[tracing::instrument(ret, err, skip(token, password, pg))]
+#[tracing::instrument(ret, err, skip(token, password, cx))]
 pub(crate) async fn redeem(
+    cx: TransitCx<PgPool>,
     InviteUseRequest {
         token,
         username,
         password,
     }: InviteUseRequest,
-    pg: Arc<PgPool>,
 ) -> Result<User, InviteUseError> {
+    let pg = Arc::clone(cx.state());
+
     let mut tx = pg
         .begin()
         .await

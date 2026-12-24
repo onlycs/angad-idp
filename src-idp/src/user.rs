@@ -10,6 +10,7 @@ use idp_proto::{
 use snafu::prelude::*;
 use sqlx::PgPool;
 use transit_core::{InternalError, InternalErrorContext};
+use transit_server::cx::TransitCx;
 
 use crate::{
     app::{self, VerifyErrorCast},
@@ -41,13 +42,15 @@ pub(crate) fn ensure_password_strength(
 }
 
 pub(crate) async fn check_password(
+    cx: TransitCx<PgPool>,
     CheckPasswordRequest {
         unknown_identity: query_unknown,
         password,
         token,
     }: CheckPasswordRequest,
-    pg: Arc<PgPool>,
 ) -> Result<(), CheckPasswordError> {
+    let pg = Arc::clone(cx.state());
+
     auth::authenticate_ikey(&token, AccessLevel::Read, &pg)
         .await
         .context(AuthErrorCast::<CheckPasswordError>)?;
@@ -75,11 +78,13 @@ pub(crate) async fn check_password(
     Ok(())
 }
 
-#[tracing::instrument(ret, err, skip(auth, pg))]
+#[tracing::instrument(ret, err, skip(auth, cx))]
 pub(crate) async fn list(
+    cx: TransitCx<PgPool>,
     auth: Authentication,
-    pg: Arc<PgPool>,
 ) -> Result<Vec<User>, UserListError> {
+    let pg = Arc::clone(cx.state());
+
     auth::authenticate(auth, AccessLevel::Read, &pg)
         .await
         .context(AuthErrorCast::<UserListError>)?;
@@ -119,8 +124,13 @@ pub(crate) async fn list(
     Ok(users)
 }
 
-#[tracing::instrument(ret, err, skip(req, pg))]
-pub(crate) async fn update(req: UserUpdateRequest, pg: Arc<PgPool>) -> Result<(), UserUpdateError> {
+#[tracing::instrument(ret, err, skip(req, cx))]
+pub(crate) async fn update(
+    cx: TransitCx<PgPool>,
+    req: UserUpdateRequest,
+) -> Result<(), UserUpdateError> {
+    let pg = Arc::clone(cx.state());
+
     match req {
         UserUpdateRequest::UpdateOther {
             auth,
@@ -274,7 +284,12 @@ pub(crate) async fn update(req: UserUpdateRequest, pg: Arc<PgPool>) -> Result<()
 }
 
 #[tracing::instrument(ret, err, skip_all)]
-pub(crate) async fn delete(req: UserDeleteRequest, pg: Arc<PgPool>) -> Result<(), UserDeleteError> {
+pub(crate) async fn delete(
+    cx: TransitCx<PgPool>,
+    req: UserDeleteRequest,
+) -> Result<(), UserDeleteError> {
+    let pg = Arc::clone(cx.state());
+
     let uid = match req {
         UserDeleteRequest::DeleteSelf { auth } => {
             auth::authenticate_strict(&auth, &pg)

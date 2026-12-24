@@ -32,7 +32,7 @@ use transit_server::{ServeOptions, router::Router};
 use transit_tcp::TransitTcp;
 use transit_tls::{
     TransitTls,
-    server::{TlsError, TlsOptions},
+    server::{ConfigError as TlsConfigError, TlsError, TlsOptions},
 };
 use transit_tokio::RtTokio;
 use transit_ws::{TransitWs, WsListenOptions};
@@ -108,6 +108,13 @@ pub enum StartupError {
     #[snafu(display("At {location}: Failed to read TLS key\n{source}"))]
     ReadTlsKey {
         source: io::Error,
+        #[snafu(implicit, provide)]
+        location: Location,
+    },
+
+    #[snafu(display("At {location}: Invalid TLS cert or key\n{source}"))]
+    TlsConfig {
+        source: TlsConfigError,
         #[snafu(implicit, provide)]
         location: Location,
     },
@@ -193,7 +200,9 @@ async fn main() -> Result<(), StartupError> {
     setup_domain(&pool).await.context(DomainSetupSnafu)?;
     authelia::regenerate(&pool).await;
 
-    let router = Router::new(pool)
+    let pool = Arc::new(pool);
+
+    let router = Router::new(Arc::clone(&pool))
         // Application CRUD
         .route::<ApplicationCreate, _>(app::create)
         .route::<ApplicationList, _>(app::list)
@@ -217,7 +226,7 @@ async fn main() -> Result<(), StartupError> {
         .route::<UserUpdate, _>(user::update)
         .route::<UserDelete, _>(user::delete)
         // Forgot Password
-        .route_stateless::<ForgotCaptcha, _>(forgot::captcha)
+        .route::<ForgotCaptcha, _>(forgot::captcha)
         .route::<ForgotSendEmail, _>(forgot::send_email)
         .route::<ForgotReset, _>(forgot::reset)
         .build();
@@ -232,7 +241,9 @@ async fn main() -> Result<(), StartupError> {
                 .context(ReadTlsCertSnafu)?,
             private_key: fs::read(&*common::TLS_KEY).await.context(ReadTlsKeySnafu)?,
             client_ca: None,
-        },
+        }
+        .build()
+        .context(TlsConfigSnafu)?,
         ServeOptions::default(),
         Arc::clone(&router),
     ));
@@ -249,7 +260,7 @@ async fn main() -> Result<(), StartupError> {
         Arc::clone(&router),
     ));
 
-    let imap = tokio::spawn(imap::imap_thread(Arc::clone(&router.state)));
+    let imap = tokio::spawn(imap::imap_thread(pool));
 
     tokio::select! {
         r = tcp => r.unwrap().unwrap(),

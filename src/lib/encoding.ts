@@ -53,8 +53,8 @@ export const sha1 = {
 };
 
 export const temporal = {
-    from_epoch(millis: number) {
-        return Temporal.Instant.fromEpochMilliseconds(millis).toZonedDateTimeISO(
+    from_epoch(millis: number | bigint) {
+        return Temporal.Instant.fromEpochMilliseconds(Number(millis)).toZonedDateTimeISO(
             Temporal.Now.timeZoneId(),
         );
     },

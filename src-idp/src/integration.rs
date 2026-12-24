@@ -7,6 +7,7 @@ use idp_proto::{
 use snafu::prelude::*;
 use sqlx::PgPool;
 use transit_core::{InternalError, InternalErrorContext};
+use transit_server::cx::TransitCx;
 
 use crate::{
     auth::{self, AuthErrorCast},
@@ -45,11 +46,13 @@ pub(crate) async fn create_impl(
     Ok(IntegrationCreateResponse { id, key })
 }
 
-#[tracing::instrument(err, skip(auth, pg))]
+#[tracing::instrument(err, skip(auth, cx))]
 pub(crate) async fn create(
+    cx: TransitCx<PgPool>,
     IntegrationCreateRequest { auth, name, access }: IntegrationCreateRequest,
-    pg: Arc<PgPool>,
 ) -> Result<IntegrationCreateResponse, IntegrationCreateError> {
+    let pg = Arc::clone(cx.state());
+
     auth::authenticate(auth, AccessLevel::ReadWrite, &pg)
         .await
         .context(AuthErrorCast::<IntegrationCreateError>)?;
@@ -57,11 +60,13 @@ pub(crate) async fn create(
     create_impl(cuid2::cuid(), name, access, &pg).await
 }
 
-#[tracing::instrument(ret, err, skip(auth, pg))]
+#[tracing::instrument(ret, err, skip(auth, cx))]
 pub(crate) async fn list(
+    cx: TransitCx<PgPool>,
     auth: Authentication,
-    pg: Arc<PgPool>,
 ) -> Result<Vec<Integration>, IntegrationListError> {
+    let pg = Arc::clone(cx.state());
+
     auth::authenticate(auth, AccessLevel::Read, &pg)
         .await
         .context(AuthErrorCast::<IntegrationListError>)?;
@@ -92,11 +97,13 @@ pub(crate) async fn list(
         .collect())
 }
 
-#[tracing::instrument(ret, err, skip(key, pg))]
+#[tracing::instrument(ret, err, skip(key, cx))]
 pub(crate) async fn authorize(
+    cx: TransitCx<PgPool>,
     IntegrationAuthorizeRequest { key, level }: IntegrationAuthorizeRequest,
-    pg: Arc<PgPool>,
 ) -> Result<(), IntegrationAuthorizeError> {
+    let pg = Arc::clone(cx.state());
+
     auth::authenticate(Authentication::Integration(key), level, &pg)
         .await
         .context(AuthErrorCast::<IntegrationAuthorizeError>)?;
@@ -104,8 +111,9 @@ pub(crate) async fn authorize(
     Ok(())
 }
 
-#[tracing::instrument(err, skip(auth, pg))]
+#[tracing::instrument(err, skip(auth, cx))]
 pub(crate) async fn update(
+    cx: TransitCx<PgPool>,
     IntegrationUpdateRequest {
         auth,
         id,
@@ -113,8 +121,9 @@ pub(crate) async fn update(
         access,
         roll_key,
     }: IntegrationUpdateRequest,
-    pg: Arc<PgPool>,
 ) -> Result<IntegrationUpdateResponse, IntegrationUpdateError> {
+    let pg = Arc::clone(cx.state());
+
     auth::authenticate(auth, AccessLevel::ReadWrite, &pg)
         .await
         .context(AuthErrorCast::<IntegrationUpdateError>)?;
@@ -173,11 +182,13 @@ pub(crate) async fn update(
     })
 }
 
-#[tracing::instrument(ret, err, skip(auth, pg))]
+#[tracing::instrument(ret, err, skip(auth, cx))]
 pub(crate) async fn delete(
+    cx: TransitCx<PgPool>,
     IntegrationDeleteRequest { auth, id }: IntegrationDeleteRequest,
-    pg: Arc<PgPool>,
 ) -> Result<(), IntegrationDeleteError> {
+    let pg = Arc::clone(cx.state());
+
     auth::authenticate(auth, AccessLevel::ReadWrite, &pg)
         .await
         .context(AuthErrorCast::<IntegrationDeleteError>)?;

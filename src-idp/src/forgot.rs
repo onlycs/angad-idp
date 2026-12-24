@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256, Sha512};
 use snafu::prelude::*;
 use sqlx::PgPool;
 use transit_core::{InternalError, InternalErrorContext, TransitErrorContext};
+use transit_server::cx::TransitCx;
 
 use crate::{authelia, common, user};
 
@@ -42,17 +43,22 @@ async fn hmac() -> Result<Hmac<Sha256>, InternalError> {
 }
 
 #[tracing::instrument(ret, err)]
-pub(crate) async fn captcha(_: ()) -> Result<ForgotCaptchaResponse, InternalError> {
+pub(crate) async fn captcha(
+    _: TransitCx<PgPool>,
+    _: (),
+) -> Result<ForgotCaptchaResponse, InternalError> {
     Ok(ForgotCaptchaResponse {
         site_key: common::TURNSTILE_PUBLIC.to_string(),
     })
 }
 
-#[tracing::instrument(ret, err, skip(token, pg))]
+#[tracing::instrument(ret, err, skip(token, cx))]
 pub(crate) async fn send_email(
+    cx: TransitCx<PgPool>,
     SendEmailRequest { email, token }: SendEmailRequest,
-    pg: Arc<PgPool>,
 ) -> Result<(), SendEmailError> {
+    let pg = Arc::clone(cx.state());
+
     static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
 
     #[derive(Deserialize)]
@@ -124,11 +130,13 @@ pub(crate) async fn send_email(
     Ok(())
 }
 
-#[tracing::instrument(ret, err, skip(key, password, pg))]
+#[tracing::instrument(ret, err, skip(key, password, cx))]
 pub(crate) async fn reset(
+    cx: TransitCx<PgPool>,
     ResetRequest { key, password }: ResetRequest,
-    pg: Arc<PgPool>,
 ) -> Result<(), ResetError> {
+    let pg = Arc::clone(cx.state());
+
     const SIZEOF_SIG_HMAC256: usize = 32;
 
     let bytes = hex::decode(&key).context(TransitErrorContext!(InvalidReset))?;

@@ -8,6 +8,7 @@ use itertools::Itertools;
 use snafu::prelude::*;
 use sqlx::{PgExecutor, PgPool};
 use transit_core::{InternalError, InternalErrorContext, error};
+use transit_server::cx::TransitCx;
 
 use crate::{
     auth::{self, AuthErrorCast},
@@ -233,11 +234,13 @@ pub(crate) async fn create_impl(
     Ok(res)
 }
 
-#[tracing::instrument(err, skip(auth, pg))]
+#[tracing::instrument(err, skip(auth, cx))]
 pub(crate) async fn create(
+    cx: TransitCx<PgPool>,
     ApplicationCreateRequest { auth, app }: ApplicationCreateRequest,
-    pg: Arc<PgPool>,
 ) -> Result<ApplicationCreateResponse, ApplicationCreateError> {
+    let pg = Arc::clone(cx.state());
+
     auth::authenticate(auth, AccessLevel::ReadWrite, &pg)
         .await
         .context(AuthErrorCast::<ApplicationCreateError>)?;
@@ -245,11 +248,13 @@ pub(crate) async fn create(
     create_impl(app, &pg).await
 }
 
-#[tracing::instrument(ret, err, skip(auth, pg))]
+#[tracing::instrument(ret, err, skip(auth, cx))]
 pub(crate) async fn list(
+    cx: TransitCx<PgPool>,
     auth: Authentication,
-    pg: Arc<PgPool>,
 ) -> Result<Vec<Application>, ApplicationListError> {
+    let pg = Arc::clone(cx.state());
+
     let (allow_all, specific) = match auth {
         Authentication::Integration(key) => {
             auth::authenticate_ikey(key, AccessLevel::Read, &pg)
@@ -336,8 +341,9 @@ pub(crate) async fn list(
         .collect())
 }
 
-#[tracing::instrument(err, skip(auth, pg))]
+#[tracing::instrument(err, skip(auth, cx))]
 pub(crate) async fn update(
+    cx: TransitCx<PgPool>,
     ApplicationUpdateRequest {
         auth,
         slug,
@@ -345,8 +351,9 @@ pub(crate) async fn update(
         url,
         oidc,
     }: ApplicationUpdateRequest,
-    pg: Arc<PgPool>,
 ) -> Result<ApplicationUpdateResponse, ApplicationUpdateError> {
+    let pg = Arc::clone(cx.state());
+
     auth::authenticate(auth, AccessLevel::ReadWrite, &pg)
         .await
         .context(AuthErrorCast::<ApplicationUpdateError>)?;
@@ -538,11 +545,13 @@ pub(crate) async fn update(
     })
 }
 
-#[tracing::instrument(ret, err, skip(auth, pg))]
+#[tracing::instrument(ret, err, skip(auth, cx))]
 pub(crate) async fn delete(
+    cx: TransitCx<PgPool>,
     ApplicationDeleteRequest { auth, slug }: ApplicationDeleteRequest,
-    pg: Arc<PgPool>,
 ) -> Result<(), ApplicationDeleteError> {
+    let pg = Arc::clone(cx.state());
+
     auth::authenticate(auth, AccessLevel::ReadWrite, &pg)
         .await
         .context(AuthErrorCast::<ApplicationDeleteError>)?;
