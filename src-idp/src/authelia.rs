@@ -259,8 +259,20 @@ pub(crate) async fn sign_key() -> Result<SigningKey<MlDsa65>, AutheliaError> {
     SigningKey::<MlDsa65>::from_pkcs8_pem(&pem).context(MlPkcs8Snafu)
 }
 
+pub(crate) async fn sign_key_rs256() -> Result<RS256KeyPair, AutheliaError> {
+    let path = &*common::AUTHELIA_CONFIG_DIR;
+    let rsa = path.join("rsa.pem");
+    let pem = pem(rsa, make_rsa).await?;
+    RS256KeyPair::from_pem(&pem).context(JwtSnafu)
+}
+
+#[allow(dead_code)]
 pub(crate) async fn verify_key() -> Result<VerifyingKey<MlDsa65>, AutheliaError> {
     Ok(sign_key().await?.verifying_key())
+}
+
+pub(crate) async fn verify_key_rs256() -> Result<RS256PublicKey, AutheliaError> {
+    Ok(sign_key_rs256().await?.public_key())
 }
 
 pub(crate) async fn regenerate(pg: impl PgRef) {
@@ -424,8 +436,11 @@ impl AutheliaToken {
                 client_id: String,
             }
 
-            let pk = verify_key().await?;
-            let pk = MLDSA65PublicKey::from_bytes(pk.encode().as_ref()).context(JwtSnafu)?;
+            // let pk = verify_key().await?.encode();
+            // let pk = MLDSA65PublicKey::from_bytes(&pk).context(JwtSnafu)?;
+
+            let pk = verify_key_rs256().await?;
+
             let claims = pk
                 .verify_token::<RawClaims>(token.as_ref(), None)
                 .context(JwtSnafu)?;

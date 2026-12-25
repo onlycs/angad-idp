@@ -112,7 +112,7 @@ identity_providers:
         client_name: "{{ app.name }}"
         authorization_policy: "{{ app.slug }}"
         claims_policy: withuid
-        access_token_signed_response_alg: ML-DSA-65
+        access_token_signed_response_alg: RS256
         requested_audience_mode: implicit
         # {% if let Some(secret) = oidc.client_secret_hash.as_ref() %}
         client_secret: "{{ secret }}"
